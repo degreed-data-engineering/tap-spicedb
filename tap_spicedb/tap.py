@@ -7,7 +7,12 @@ from singer_sdk import Stream, Tap
 from singer_sdk import typing as th
 from singer_sdk.exceptions import ConfigValidationError
 
-from tap_spicedb.client import InvalidHostError, SpiceDBConnection, normalize_host
+from tap_spicedb.client import (
+    InvalidHostError,
+    SchemaNotDefinedError,
+    SpiceDBConnection,
+    normalize_host,
+)
 from tap_spicedb.streams import (
     Relationships,
     Schema,
@@ -158,7 +163,21 @@ class TapSpiceDB(Tap):
 
     @cached_property
     def _schema_read(self) -> Any:
-        return self.connection.read_schema()
+        """Return (schema_text, revision), or None when SpiceDB has no schema yet."""
+        try:
+            return self.connection.read_schema()
+        except SchemaNotDefinedError as e:
+            self.logger.warning(
+                "%s; nothing to extract, every stream is empty until a schema is"
+                " written with WriteSchema",
+                e,
+            )
+            return None
+
+    @property
+    def has_schema(self) -> bool:
+        """Whether SpiceDB has a schema. Without one every stream has no rows."""
+        return self._schema_read is not None
 
     @property
     def schema_text(self) -> str:

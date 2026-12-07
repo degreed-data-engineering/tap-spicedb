@@ -165,9 +165,12 @@ class FakeClient:
         self.watch_requests: List[Any] = []
         self.expired_tokens: List[str] = []
         self.invalid_tokens: List[str] = []
+        self.read_schema_error: Optional[Exception] = None
 
     def ReadSchema(self, request: Any, timeout: Optional[float] = None) -> Any:
-        """Return the schema text and the snapshot token."""
+        """Return the schema text and the snapshot token, or the configured error."""
+        if self.read_schema_error:
+            raise self.read_schema_error
         return ReadSchemaResponse(
             schema_text="definition user {}", read_at=ZedToken(token=SNAPSHOT_TOKEN)
         )
@@ -573,6 +576,51 @@ def test_slow_first_watch_message_is_not_taken_as_caught_up(
     finally:
         client_module._next_response = real_next
     assert calls == [7, 1]
+
+
+# What SpiceDB v1.48 returns from ReadSchema before any WriteSchema
+NO_SCHEMA = FakeRpcError(
+    grpc.StatusCode.NOT_FOUND,
+    "no schema has been defined; please call WriteSchema to start",
+)
+
+
+@pytest.mark.parametrize("config", [{}, {"extraction_mode": "snapshot"}])
+def test_a_spicedb_without_a_schema_is_an_empty_run_not_a_failure(
+    fake: FakeClient, config: Dict[str, Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    """No schema means no relationships either: every stream is empty, the run ends."""
+    fake.read_schema_error = NO_SCHEMA
+    result = run_tap(config)
+    assert result["records"] == {}
+    assert bookmark(result["state"]) is None  # no token: the next run must snapshot
+    assert fake.export_requests == [] and fake.watch_requests == []
+    warnings = [r for r in caplog.records if "no schema defined" in r.getMessage()]
+    assert len(warnings) == 1  # said once, not once per stream
+    assert HOST_PORT in warnings[0].getMessage()
+
+
+def test_the_run_after_a_schema_is_written_takes_the_first_snapshot(
+    fake: FakeClient,
+) -> None:
+    """The empty run saves no ZedToken, so the next one is a full snapshot."""
+    fake.read_schema_error = NO_SCHEMA
+    state = run_tap({})["state"]
+    fake.read_schema_error = None
+    result = run_tap({}, state)
+    assert {r["operation"] for r in result["records"]["relationships"]} == {"SNAPSHOT"}
+    assert len(result["records"]["relationships"]) == 4
+    assert len(result["records"]["schema_definitions"]) == 2
+    assert bookmark(result["state"]) == SNAPSHOT_TOKEN
+
+
+def test_only_a_missing_schema_is_tolerated_when_reading_it(fake: FakeClient) -> None:
+    """Any other ReadSchema failure, e.g. a bad key, still stops the run."""
+    fake.read_schema_error = FakeRpcError(
+        grpc.StatusCode.PERMISSION_DENIED, "invalid preshared key"
+    )
+    with pytest.raises(grpc.RpcError):
+        run_tap({})
 
 
 def test_token_is_marked_secret() -> None:

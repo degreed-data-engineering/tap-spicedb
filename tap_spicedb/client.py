@@ -50,6 +50,10 @@ class SpiceDBUnavailableError(Exception):
     """SpiceDB still failed with a transient error after every retry."""
 
 
+class SchemaNotDefinedError(Exception):
+    """SpiceDB has no schema yet: WriteSchema was never called, so nothing to read."""
+
+
 # host:port, where host is a DNS name, an IPv4 address or a bracketed IPv6 address
 HOST_PORT = re.compile(r"^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+):[0-9]{1,5}$")
 
@@ -138,8 +142,20 @@ class SpiceDBConnection:
     # Snapshot reads
 
     def read_schema(self) -> Tuple[str, str]:
-        """Return (schema_text, read_at token) at the latest revision."""
-        response = self._with_retries(self.client.ReadSchema, ReadSchemaRequest())
+        """Return (schema_text, read_at token) at the latest revision.
+
+        Raise SchemaNotDefinedError when SpiceDB has no schema: it answers NOT_FOUND
+        ("no schema has been defined; please call WriteSchema to start"). Without a
+        schema it can't hold relationships either.
+        """
+        try:
+            response = self._with_retries(self.client.ReadSchema, ReadSchemaRequest())
+        except grpc.RpcError as e:
+            if e.code() == grpc.StatusCode.NOT_FOUND:
+                raise SchemaNotDefinedError(
+                    f"SpiceDB at {self.host} has no schema defined ({e.details()})"
+                ) from None
+            raise
         return response.schema_text, response.read_at.token
 
     def reflect_schema(self, revision: str) -> Any:
