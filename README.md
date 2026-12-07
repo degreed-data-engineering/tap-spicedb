@@ -30,6 +30,7 @@ Every run reads the schema first: `ReadSchema` returns the current revision (a Z
 | Saved token older than SpiceDB's GC window | `on_expired_token: snapshot` (default) takes a new snapshot; `fail` stops the run | The new snapshot revision |
 | `extraction_mode: snapshot` | Every run exports every relationship at that run's revision; no `Watch`, so no `track_commit_timestamp` needed. A deleted relationship is a row whose `revision` isn't the latest snapshot's: filter on it downstream | The snapshot revision, unused in this mode |
 | `resource_types` changed since the last snapshot | Takes a new snapshot: `Watch` would only bring the new types' future changes | The new snapshot revision and filter |
+| SpiceDB has no schema yet (`ReadSchema` returns `NOT_FOUND`: "no schema has been defined; please call WriteSchema to start") | Nothing to extract, as SpiceDB can't hold relationships without a schema. Every stream is empty, one warning names the host, and the run succeeds | No token, so the first run after the schema is written takes the snapshot |
 
 **Why the token check:** in SpiceDB v1.48 `Watch` doesn't validate its start token (`internal/services/v1/watch.go`). From an expired token on Postgres, it silently returns only the transactions GC left. The tap first reads the schema at that exact token (`ReflectSchema`, `at_exact_snapshot`); that read goes through SpiceDB's consistency check and fails with `OUT_OF_RANGE` when the token is expired.
 
@@ -91,7 +92,7 @@ poetry run pytest            # offline tests against a fake gRPC client
 poetry run tap-spicedb --about
 ```
 
-The tests drive the whole tap (`sync_all`) through snapshot, incremental changes including deletes, expired tokens, interrupted exports, PostgreSQL's heartbeat checkpoints and the time limit, with real `authzed` protobuf messages.
+The tests drive the whole tap (`sync_all`) through snapshot, incremental changes including deletes, expired tokens, interrupted exports, PostgreSQL's heartbeat checkpoints, a SpiceDB without a schema and the time limit, with real `authzed` protobuf messages.
 
 ### Against a local SpiceDB
 
@@ -132,7 +133,7 @@ plugins:
   extractors:
     - name: tap-spicedb
       namespace: tap_spicedb
-      pip_url: git+https://github.com/degreed-data-engineering/tap-spicedb@v0.0.7
+      pip_url: git+https://github.com/degreed-data-engineering/tap-spicedb@v0.0.8
       capabilities:
         - state
         - catalog

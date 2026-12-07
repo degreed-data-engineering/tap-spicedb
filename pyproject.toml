@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "tap-spicedb"
-version = "0.0.7"
+version = "0.0.8"
 description = "`tap-spicedb` is Singer-compliant SpiceDB tap built with Singer SDK."
 authors = ["Degreed Data Engineering"]
 license = "Apache-2.0"

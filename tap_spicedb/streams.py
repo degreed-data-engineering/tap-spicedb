@@ -38,6 +38,11 @@ class TapSpiceDBStream(Stream):
         """The revision every snapshot read of this run is taken at."""
         return self._tap.snapshot_revision  # type: ignore[attr-defined]
 
+    @property
+    def has_schema(self) -> bool:
+        """False when SpiceDB has no schema yet: there is nothing to read at all."""
+        return self._tap.has_schema  # type: ignore[attr-defined]
+
 
 class Relationships(TapSpiceDBStream):
     """Every stored relationship; the first run is a snapshot, later runs use Watch.
@@ -123,6 +128,10 @@ class Relationships(TapSpiceDBStream):
         return sorted(self.config.get("resource_types") or [])
 
     def _snapshot(self, state: dict) -> Iterable[Dict[str, Any]]:
+        if not self.has_schema:
+            # No relationships without a schema. No token is saved, so the first run
+            # after WriteSchema takes the snapshot.
+            return
         revision = self.revision
         self.logger.info("Snapshot of relationships at revision %s", revision)
         for resource_type in self._resource_types or [None]:
@@ -209,6 +218,8 @@ class Schema(TapSpiceDBStream):
 
     def get_records(self, context: Optional[dict]) -> Iterable[Dict[str, Any]]:
         """Return the schema text read at the start of the run."""
+        if not self.has_schema:
+            return
         schema_text = self._tap.schema_text  # type: ignore[attr-defined]
         yield {
             "schema_hash": hashlib.sha256(schema_text.encode("utf-8")).hexdigest(),
@@ -234,6 +245,8 @@ class SchemaDefinitions(TapSpiceDBStream):
 
     def get_records(self, context: Optional[dict]) -> Iterable[Dict[str, Any]]:
         """Return one row per definition."""
+        if not self.has_schema:
+            return
         for d in self._tap.reflection.definitions:  # type: ignore[attr-defined]
             yield {
                 "definition_name": d.name,
@@ -272,6 +285,8 @@ class SchemaRelations(TapSpiceDBStream):
 
     def get_records(self, context: Optional[dict]) -> Iterable[Dict[str, Any]]:
         """Return one row per relation."""
+        if not self.has_schema:
+            return
         for d in self._tap.reflection.definitions:  # type: ignore[attr-defined]
             for r in d.relations:
                 yield {
@@ -308,6 +323,8 @@ class SchemaPermissions(TapSpiceDBStream):
 
     def get_records(self, context: Optional[dict]) -> Iterable[Dict[str, Any]]:
         """Return one row per permission."""
+        if not self.has_schema:
+            return
         for d in self._tap.reflection.definitions:  # type: ignore[attr-defined]
             for p in d.permissions:
                 yield {
@@ -343,6 +360,8 @@ class SchemaCaveats(TapSpiceDBStream):
 
     def get_records(self, context: Optional[dict]) -> Iterable[Dict[str, Any]]:
         """Return one row per caveat."""
+        if not self.has_schema:
+            return
         for c in self._tap.reflection.caveats:  # type: ignore[attr-defined]
             yield {
                 "caveat_name": c.name,
